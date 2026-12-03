@@ -8,19 +8,22 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.io.File;
 
 public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private CrosshairView preview;
     private Button toggle;
+    private Switch customSwitch;
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
@@ -53,9 +56,32 @@ public class MainActivity extends Activity {
         toggle.setOnClickListener(v -> onToggle());
         root.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
 
-        // Цвета
+        // Свой рисунок
+        Button draw = new Button(this);
+        draw.setText("Нарисовать свой прицел");
+        draw.setOnClickListener(v -> startActivity(new Intent(this, DrawActivity.class)));
+        root.addView(draw, new LinearLayout.LayoutParams(-1, -2));
+
+        customSwitch = new Switch(this);
+        customSwitch.setText("Использовать свой рисунок");
+        customSwitch.setPadding(0, dp(12), 0, dp(4));
+        customSwitch.setChecked(prefs.getBoolean("custom", false));
+        customSwitch.setOnCheckedChangeListener((bv, checked) -> {
+            if (checked && !new File(getFilesDir(), "custom.png").exists()) {
+                Toast.makeText(this, "Сначала нарисуй прицел", Toast.LENGTH_SHORT).show();
+                customSwitch.setChecked(false);
+                return;
+            }
+            prefs.edit().putBoolean("custom", checked).apply();
+            preview.load(prefs);
+        });
+        root.addView(customSwitch);
+
+        addSeek(root, "Размер рисунка", "imgsize", 40, 500, 150);
+
+        // Обычный прицел: цвета
         TextView ct = new TextView(this);
-        ct.setText("Цвет");
+        ct.setText("Обычный прицел — цвет");
         ct.setPadding(0, dp(16), 0, dp(4));
         root.addView(ct);
         LinearLayout row = new LinearLayout(this);
@@ -79,7 +105,7 @@ public class MainActivity extends Activity {
         addSeek(root, "Толщина", "thick", 1, 20, 3);
         addSeek(root, "Длина луча", "arm", 2, 100, 20);
         addSeek(root, "Пустота в центре", "gap", 0, 60, 6);
-        addSeek(root, "Прозрачность", "alpha", 20, 255, 255);
+        addSeek(root, "Прозрачность (для обоих режимов)", "alpha", 20, 255, 255);
         addSeek(root, "Сдвиг влево / вправо", "offx", -300, 300, 0);
         addSeek(root, "Сдвиг вверх / вниз", "offy", -300, 300, 0);
 
@@ -145,5 +171,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateButton();
+        customSwitch.setChecked(prefs.getBoolean("custom", false));
+        preview.load(prefs);
     }
 }
