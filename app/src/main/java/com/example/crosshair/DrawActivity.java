@@ -1,7 +1,9 @@
 package com.example.crosshair;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -10,6 +12,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -22,7 +25,13 @@ import java.io.InputStream;
 
 public class DrawActivity extends Activity {
     private static final int REQ_IMAGE = 11;
+    private static final int SEL = 0xFF90CAF9, NORM = 0xFFE0E0E0;
+
     private DrawView drawView;
+    private LinearLayout frameBox, layerBox, placeBox;
+    private Button playBtn, gridBtn, onionBtn;
+    private SharedPreferences cfg;
+    private boolean saving = false;
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
@@ -33,20 +42,39 @@ public class DrawActivity extends Activity {
         b.setText(text);
         b.setTextSize(12);
         b.setAllCaps(false);
+        b.setTextColor(Color.BLACK);
+        b.setBackgroundColor(NORM);
         b.setOnClickListener(l);
         return b;
+    }
+
+    private void sel(Button b, boolean selected) {
+        b.setBackgroundColor(selected ? SEL : NORM);
+        b.setTextColor(Color.BLACK);
     }
 
     private LinearLayout row(Button... bs) {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
-        for (Button b : bs) r.addView(b, new LinearLayout.LayoutParams(0, -2, 1f));
+        for (Button b : bs) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            r.addView(b, lp);
+        }
         return r;
+    }
+
+    private TextView label(String t) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setPadding(0, dp(14), 0, dp(4));
+        return v;
     }
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        cfg = getSharedPreferences("cfg", MODE_PRIVATE);
 
         ScrollView sv = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
@@ -56,35 +84,127 @@ public class DrawActivity extends Activity {
 
         TextView hint = new TextView(this);
         hint.setText("Центр прицела — пересечение линий-направляющих. "
-                + "Направляющие видны только здесь, на экране их не будет.");
-        hint.setPadding(0, 0, 0, dp(8));
+                + "Направляющие и сетка видны только здесь, на экране их не будет.");
         root.addView(hint);
 
-        drawView = new DrawView(this);
-        root.addView(drawView, new LinearLayout.LayoutParams(-1, -2));
+        // ---------- Кадры ----------
+        root.addView(label("Кадры (анимация):"));
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        frameBox = new LinearLayout(this);
+        frameBox.setOrientation(LinearLayout.HORIZONTAL);
+        hs.addView(frameBox);
+        root.addView(hs, new LinearLayout.LayoutParams(-1, -2));
 
-        // Продолжаем прошлый рисунок, если он есть
-        File f = new File(getFilesDir(), "custom.png");
-        if (f.exists()) {
-            Bitmap old = BitmapFactory.decodeFile(f.getAbsolutePath());
-            if (old != null) drawView.loadBitmap(old);
+        playBtn = btn("Играть", v -> togglePlay());
+        root.addView(row(
+                btn("+ Кадр", v -> {
+                    if (!drawView.addFrame(false)) toast("Максимум кадров: " + DrawView.MAX_FRAMES);
+                }),
+                btn("Дубль кадра", v -> {
+                    if (!drawView.addFrame(true)) toast("Максимум кадров: " + DrawView.MAX_FRAMES);
+                }),
+                btn("Удалить кадр", v -> {
+                    if (!drawView.deleteFrame()) toast("Нельзя удалить единственный кадр");
+                }),
+                playBtn));
+
+        // ---------- Холст ----------
+        drawView = new DrawView(this);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, -2);
+        dl.topMargin = dp(8);
+        root.addView(drawView, dl);
+
+        // Продолжаем прошлый проект, если он сохранён
+        SharedPreferences pp = getSharedPreferences("proj", MODE_PRIVATE);
+        int fc = pp.getInt("frames", 0), lc = pp.getInt("layers", 0);
+        if (fc > 0 && lc > 0) {
+            drawView.initProject(fc, lc, pp.getString("vis", ""));
+            File pd = new File(getFilesDir(), "proj");
+            for (int f = 0; f < drawView.frameCount(); f++) {
+                for (int l = 0; l < drawView.layerCount(); l++) {
+                    File file = new File(pd, "f" + f + "_l" + l + ".png");
+                    if (!file.exists()) continue;
+                    Bitmap b = BitmapFactory.decodeFile(file.getAbsolutePath());
+                    if (b != null) {
+                        drawView.setLayerBitmap(f, l, b);
+                        b.recycle();
+                    }
+                }
+            }
         }
 
-        // Инструменты
+        // ---------- Инструменты ----------
         root.addView(row(
                 btn("Кисть", v -> drawView.setEraser(false)),
                 btn("Ластик", v -> drawView.setEraser(true)),
                 btn("Отменить", v -> drawView.undo()),
-                btn("Очистить", v -> drawView.clearAll())));
+                btn("Очистить слой", v -> drawView.clearLayer())));
+
+        gridBtn = btn("Сетка: выкл", v -> {
+            int[] opts = {0, 16, 32, 64};
+            int cur = drawView.getGrid();
+            int next = 0;
+            for (int i = 0; i < opts.length; i++) {
+                if (opts[i] == cur) next = opts[(i + 1) % opts.length];
+            }
+            drawView.setGrid(next);
+            gridBtn.setText(next == 0 ? "Сетка: выкл" : "Сетка: " + next + "x" + next);
+        });
+        onionBtn = btn("Призрак кадра: выкл", v -> {
+            drawView.setOnion(!drawView.isOnion());
+            onionBtn.setText(drawView.isOnion() ? "Призрак кадра: вкл" : "Призрак кадра: выкл");
+        });
+        root.addView(row(gridBtn, onionBtn));
         root.addView(row(
                 btn("Направляющие вкл/выкл",
                         v -> drawView.setShowGuide(!drawView.isShowGuide())),
                 btn("Вставить картинку", v -> pickImage())));
 
-        // Размер кисти
-        TextView st = new TextView(this);
-        st.setPadding(0, dp(12), 0, 0);
-        st.setText("Размер кисти: 16");
+        // ---------- Вставка картинки ----------
+        placeBox = new LinearLayout(this);
+        placeBox.setOrientation(LinearLayout.VERTICAL);
+        placeBox.setVisibility(View.GONE);
+        placeBox.addView(label("Тяни картинку пальцем по холсту. Размер:"));
+        SeekBar ps = new SeekBar(this);
+        ps.setMax(145);
+        ps.setProgress(45);
+        ps.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int p, boolean u) {
+                drawView.setPlacementScale((p + 5) / 100f);
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        placeBox.addView(ps);
+        placeBox.addView(row(
+                btn("Готово (на новый слой)", v -> {
+                    drawView.commitPlacement();
+                    placeBox.setVisibility(View.GONE);
+                }),
+                btn("Отмена", v -> {
+                    drawView.cancelPlacement();
+                    placeBox.setVisibility(View.GONE);
+                })));
+        root.addView(placeBox);
+
+        // ---------- Слои ----------
+        root.addView(label("Слои (верхний слой лежит поверх остальных):"));
+        layerBox = new LinearLayout(this);
+        layerBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(layerBox);
+        root.addView(row(
+                btn("+ Слой", v -> {
+                    if (!drawView.addLayer()) toast("Максимум слоёв: " + DrawView.MAX_LAYERS);
+                }),
+                btn("Удалить слой", v -> {
+                    if (!drawView.deleteLayer()) toast("Нельзя удалить единственный слой");
+                }),
+                btn("Выше", v -> drawView.moveLayer(1)),
+                btn("Ниже", v -> drawView.moveLayer(-1))));
+
+        // ---------- Кисть ----------
+        TextView st = label("Размер кисти: 16");
         root.addView(st);
         SeekBar ss = new SeekBar(this);
         ss.setMax(79);
@@ -93,7 +213,7 @@ public class DrawActivity extends Activity {
             @Override
             public void onProgressChanged(SeekBar sb, int p, boolean u) {
                 drawView.setSize(p + 1);
-                st.setText("Размер кисти: " + (p + 1));
+                st.setText("Размер кисти: " + (p + 1) + " (в режиме сетки кисть = 1 клеточка)");
             }
             @Override public void onStartTrackingTouch(SeekBar sb) {}
             @Override public void onStopTrackingTouch(SeekBar sb) {}
@@ -101,12 +221,8 @@ public class DrawActivity extends Activity {
         root.addView(ss);
         drawView.setSize(16);
 
-        // Цветовой круг
-        TextView ct = new TextView(this);
-        ct.setPadding(0, dp(12), 0, 0);
-        ct.setText("Цвет (тяни по кругу):");
-        root.addView(ct);
-
+        // ---------- Цвет ----------
+        root.addView(label("Цвет (води пальцем по кругу):"));
         View swatch = new View(this);
         swatch.setBackgroundColor(Color.RED);
         root.addView(swatch, new LinearLayout.LayoutParams(-1, dp(28)));
@@ -123,9 +239,7 @@ public class DrawActivity extends Activity {
         root.addView(wheel, wl);
         drawView.setColor(Color.RED);
 
-        TextView bt = new TextView(this);
-        bt.setText("Яркость");
-        root.addView(bt);
+        root.addView(label("Яркость"));
         SeekBar bs = new SeekBar(this);
         bs.setMax(100);
         bs.setProgress(100);
@@ -139,7 +253,27 @@ public class DrawActivity extends Activity {
         });
         root.addView(bs);
 
-        // Сохранить
+        // ---------- Скорость анимации ----------
+        int fps0 = cfg.getInt("fps", 8);
+        TextView ft = label("Скорость анимации: " + fps0 + " кадров/сек");
+        root.addView(ft);
+        SeekBar fs = new SeekBar(this);
+        fs.setMax(29);
+        fs.setProgress(fps0 - 1);
+        fs.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int p, boolean u) {
+                int v = p + 1;
+                cfg.edit().putInt("fps", v).apply();
+                ft.setText("Скорость анимации: " + v + " кадров/сек");
+                drawView.setPlayFps(v);
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        root.addView(fs);
+
+        // ---------- Сохранить ----------
         Button save = btn("Сохранить как прицел", v -> save());
         save.setTextSize(14);
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
@@ -147,8 +281,62 @@ public class DrawActivity extends Activity {
         root.addView(save, sl);
 
         setContentView(sv);
+        drawView.setOnChange(this::refreshUi);
+        refreshUi();
     }
 
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    private void togglePlay() {
+        if (drawView.isPlaying()) {
+            drawView.stopPlay();
+            playBtn.setText("Играть");
+        } else {
+            if (drawView.frameCount() < 2) {
+                toast("Добавь второй кадр");
+                return;
+            }
+            drawView.startPlay(cfg.getInt("fps", 8));
+            playBtn.setText("Стоп");
+        }
+    }
+
+    private void refreshUi() {
+        frameBox.removeAllViews();
+        for (int f = 0; f < drawView.frameCount(); f++) {
+            final int fi = f;
+            Button b = btn(String.valueOf(f + 1), v -> {
+                if (drawView.isPlaying()) togglePlay();
+                drawView.selectFrame(fi);
+            });
+            sel(b, f == drawView.getCurFrame());
+            frameBox.addView(b);
+        }
+
+        layerBox.removeAllViews();
+        int top = drawView.layerCount() - 1;
+        for (int l = top; l >= 0; l--) {
+            final int li = l;
+            Button vis = btn(drawView.isLayerVisible(l) ? "Виден" : "Скрыт",
+                    v -> drawView.toggleLayer(li));
+            Button pick = btn("Слой " + (l + 1) + (l == top ? " (сверху)" : ""),
+                    v -> drawView.selectLayer(li));
+            sel(pick, l == drawView.getCurLayer());
+            LinearLayout r = new LinearLayout(this);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, -2, 1f);
+            LinearLayout.LayoutParams c = new LinearLayout.LayoutParams(0, -2, 2f);
+            a.setMargins(dp(2), dp(2), dp(2), dp(2));
+            c.setMargins(dp(2), dp(2), dp(2), dp(2));
+            r.addView(vis, a);
+            r.addView(pick, c);
+            layerBox.addView(r);
+        }
+    }
+
+    // ---------- Картинки ----------
     private void pickImage() {
         Intent i = new Intent(Intent.ACTION_GET_CONTENT);
         i.setType("image/*");
@@ -161,9 +349,10 @@ public class DrawActivity extends Activity {
         if (req == REQ_IMAGE && res == RESULT_OK && data != null && data.getData() != null) {
             Bitmap bm = decodeScaled(data.getData(), 1024);
             if (bm != null) {
-                drawView.insertImage(bm);
+                drawView.beginPlacement(bm);
+                placeBox.setVisibility(View.VISIBLE);
             } else {
-                Toast.makeText(this, "Не удалось открыть картинку", Toast.LENGTH_LONG).show();
+                toast("Не удалось открыть картинку");
             }
         }
     }
@@ -188,20 +377,84 @@ public class DrawActivity extends Activity {
         }
     }
 
-    private void save() {
+    // ---------- Сохранение ----------
+    private void clearDir(File d) {
+        File[] fs = d.listFiles();
+        if (fs == null) return;
+        for (File f : fs) f.delete();
+    }
+
+    private void writePng(Bitmap b, File f) throws Exception {
+        FileOutputStream o = new FileOutputStream(f);
         try {
-            File f = new File(getFilesDir(), "custom.png");
-            FileOutputStream out = new FileOutputStream(f);
-            drawView.getBitmap().compress(Bitmap.CompressFormat.PNG, 100, out);
-            out.close();
-            getSharedPreferences("cfg", MODE_PRIVATE).edit()
-                    .putBoolean("custom", true)
-                    .putLong("imgver", System.currentTimeMillis())
-                    .apply();
-            Toast.makeText(this, "Прицел сохранён", Toast.LENGTH_SHORT).show();
-            finish();
-        } catch (Exception e) {
-            Toast.makeText(this, "Ошибка сохранения", Toast.LENGTH_LONG).show();
+            b.compress(Bitmap.CompressFormat.PNG, 100, o);
+        } finally {
+            o.close();
         }
+    }
+
+    private void save() {
+        if (saving) return;
+        saving = true;
+        if (drawView.isPlaying()) togglePlay();
+        drawView.setLocked(true);
+        toast("Сохраняю…");
+
+        final int fc = drawView.frameCount();
+        final int lc = drawView.layerCount();
+        final String vis = drawView.visString();
+
+        new Thread(() -> {
+            boolean ok = true;
+            try {
+                File out = new File(getFilesDir(), "out");
+                File proj = new File(getFilesDir(), "proj");
+                out.mkdirs();
+                proj.mkdirs();
+                clearDir(out);
+                clearDir(proj);
+                for (int f = 0; f < fc; f++) {
+                    Bitmap comp = drawView.compositeFrame(f);
+                    writePng(comp, new File(out, "frame_" + f + ".png"));
+                    comp.recycle();
+                    for (int l = 0; l < lc; l++) {
+                        writePng(drawView.getLayerBitmap(f, l),
+                                new File(proj, "f" + f + "_l" + l + ".png"));
+                    }
+                }
+            } catch (Exception e) {
+                ok = false;
+            }
+            final boolean fok = ok;
+            runOnUiThread(() -> {
+                saving = false;
+                drawView.setLocked(false);
+                if (fok) {
+                    cfg.edit()
+                            .putBoolean("custom", true)
+                            .putInt("framecount", fc)
+                            .putLong("imgver", System.currentTimeMillis())
+                            .apply();
+                    getSharedPreferences("proj", MODE_PRIVATE).edit()
+                            .putInt("frames", fc)
+                            .putInt("layers", lc)
+                            .putString("vis", vis)
+                            .apply();
+                    toast("Прицел сохранён");
+                    finish();
+                } else {
+                    toast("Ошибка сохранения");
+                }
+            });
+        }).start();
+    }
+
+    @Override
+    public void onBackPressed() {
+        new AlertDialog.Builder(this)
+                .setMessage("Выйти без сохранения?")
+                .setPositiveButton("Выйти", (d, w) -> finish())
+                .setNegativeButton("Остаться", null)
+                .show();
     }
 }

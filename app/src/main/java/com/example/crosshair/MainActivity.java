@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
         customSwitch.setPadding(0, dp(12), 0, dp(4));
         customSwitch.setChecked(prefs.getBoolean("custom", false));
         customSwitch.setOnCheckedChangeListener((bv, checked) -> {
-            if (checked && !new File(getFilesDir(), "custom.png").exists()) {
+            if (checked && !new File(new File(getFilesDir(), "out"), "frame_0.png").exists()) {
                 Toast.makeText(this, "Сначала нарисуй прицел", Toast.LENGTH_SHORT).show();
                 customSwitch.setChecked(false);
                 return;
@@ -78,6 +78,17 @@ public class MainActivity extends Activity {
         root.addView(customSwitch);
 
         addSeek(root, "Размер рисунка", "imgsize", 40, 500, 150);
+        addSeek(root, "Скорость анимации (кадров в секунду)", "fps", 1, 30, 8);
+
+        Switch crisp = new Switch(this);
+        crisp.setText("Чёткие пиксели (для режима сетки)");
+        crisp.setPadding(0, dp(12), 0, dp(4));
+        crisp.setChecked(prefs.getBoolean("crisp", false));
+        crisp.setOnCheckedChangeListener((bv, checked) -> {
+            prefs.edit().putBoolean("crisp", checked).apply();
+            preview.load(prefs);
+        });
+        root.addView(crisp);
 
         // Обычный прицел: цвета
         TextView ct = new TextView(this);

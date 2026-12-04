@@ -11,6 +11,7 @@ import android.graphics.RectF;
 import android.view.View;
 
 import java.io.File;
+import java.util.ArrayList;
 
 public class CrosshairView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -19,10 +20,24 @@ public class CrosshairView extends View {
     private final float density;
     private int color = Color.RED, alpha = 255, thick = 3, arm = 20, gap = 6, offX = 0, offY = 0;
 
-    private boolean useCustom = false;
-    private int imgSize = 150;
-    private Bitmap custom;
+    private boolean useCustom = false, crisp = false;
+    private int imgSize = 150, fps = 8, frameIdx = 0;
     private long customVer = -1;
+    private final ArrayList<Bitmap> frames = new ArrayList<>();
+    private boolean animating = false;
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (!animating || frames.size() < 2) {
+                animating = false;
+                return;
+            }
+            frameIdx = (frameIdx + 1) % frames.size();
+            invalidate();
+            postDelayed(this, 1000L / Math.max(1, fps));
+        }
+    };
 
     public CrosshairView(Context c) {
         super(c);
@@ -40,17 +55,56 @@ public class CrosshairView extends View {
         offX = p.getInt("offx", 0);
         offY = p.getInt("offy", 0);
         imgSize = p.getInt("imgsize", 150);
+        fps = Math.max(1, p.getInt("fps", 8));
+        crisp = p.getBoolean("crisp", false);
         useCustom = p.getBoolean("custom", false);
 
         if (useCustom) {
             long ver = p.getLong("imgver", 0);
-            if (custom == null || ver != customVer) {
-                File f = new File(getContext().getFilesDir(), "custom.png");
-                custom = f.exists() ? BitmapFactory.decodeFile(f.getAbsolutePath()) : null;
+            if (frames.isEmpty() || ver != customVer) {
+                loadFrames(p.getInt("framecount", 0));
                 customVer = ver;
             }
         }
+        updateAnim();
         invalidate();
+    }
+
+    private void loadFrames(int count) {
+        for (Bitmap b : frames) b.recycle();
+        frames.clear();
+        File dir = new File(getContext().getFilesDir(), "out");
+        for (int i = 0; i < count; i++) {
+            File f = new File(dir, "frame_" + i + ".png");
+            if (!f.exists()) break;
+            Bitmap b = BitmapFactory.decodeFile(f.getAbsolutePath());
+            if (b != null) frames.add(b);
+        }
+        frameIdx = 0;
+    }
+
+    private void updateAnim() {
+        boolean need = useCustom && frames.size() > 1 && isAttachedToWindow();
+        if (need && !animating) {
+            animating = true;
+            postDelayed(tick, 1000L / Math.max(1, fps));
+        } else if (!need && animating) {
+            animating = false;
+            removeCallbacks(tick);
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        updateAnim();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        animating = false;
+        removeCallbacks(tick);
+        super.onDetachedFromWindow();
     }
 
     @Override
@@ -58,12 +112,14 @@ public class CrosshairView extends View {
         float cx = getWidth() / 2f + offX * density;
         float cy = getHeight() / 2f + offY * density;
 
-        // Свой рисунок: центр картинки = центр прицела
-        if (useCustom && custom != null) {
+        // Свой рисунок (или анимация): центр картинки = центр прицела
+        if (useCustom && !frames.isEmpty()) {
+            Bitmap fb = frames.get(frameIdx % frames.size());
             float half = imgSize * density / 2f;
             dst.set(cx - half, cy - half, cx + half, cy + half);
             bmpPaint.setAlpha(alpha);
-            c.drawBitmap(custom, null, dst, bmpPaint);
+            bmpPaint.setFilterBitmap(!crisp);
+            c.drawBitmap(fb, null, dst, bmpPaint);
             return;
         }
 
