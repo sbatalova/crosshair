@@ -38,7 +38,8 @@ public class DrawView extends View {
     private final RectF dst = new RectF();
     private final ArrayDeque<UndoStep> undo = new ArrayDeque<>();
 
-    private boolean eraser = false, showGuide = true, onion = false, locked = false;
+    private boolean eraser = false, showGuide = true, onion = false;
+    private boolean previewMode = false, modified = false;
     private int color = 0xFFFF0000;
     private float size = 16f;
     private int gridN = 0;
@@ -100,13 +101,21 @@ public class DrawView extends View {
     public void setColor(int c) { color = c; }
     public void setSize(float s) { size = s; }
     public void setEraser(boolean e) { eraser = e; }
-    public void setLocked(boolean l) { locked = l; }
     public void setShowGuide(boolean g) { showGuide = g; invalidate(); }
     public boolean isShowGuide() { return showGuide; }
     public void setOnion(boolean o) { onion = o; invalidate(); }
     public boolean isOnion() { return onion; }
     public void setGrid(int n) { gridN = n; invalidate(); }
     public int getGrid() { return gridN; }
+    public void setPreviewMode(boolean b) { previewMode = b; invalidate(); }
+    public void markModified() { modified = true; }
+
+    /** Возвращает true, если были изменения с прошлого вызова. */
+    public boolean consumeModified() {
+        boolean m = modified;
+        modified = false;
+        return m;
+    }
 
     // ===== кадры и слои =====
     public int frameCount() { return frames.size(); }
@@ -133,6 +142,7 @@ public class DrawView extends View {
 
     public void toggleLayer(int l) {
         layerVis.set(l, !layerVis.get(l));
+        modified = true;
         invalidate();
         fire();
     }
@@ -143,6 +153,7 @@ public class DrawView extends View {
         for (ArrayList<Bitmap> fr : frames) fr.add(pos, newBitmap());
         layerVis.add(pos, true);
         curLayer = pos;
+        modified = true;
         clearUndo();
         selectCurrent();
         invalidate();
@@ -159,6 +170,7 @@ public class DrawView extends View {
         }
         layerVis.remove(pos);
         curLayer = Math.min(pos, layerVis.size() - 1);
+        modified = true;
         clearUndo();
         selectCurrent();
         invalidate();
@@ -172,6 +184,7 @@ public class DrawView extends View {
         for (ArrayList<Bitmap> fr : frames) Collections.swap(fr, curLayer, to);
         Collections.swap(layerVis, curLayer, to);
         curLayer = to;
+        modified = true;
         clearUndo();
         selectCurrent();
         invalidate();
@@ -188,6 +201,7 @@ public class DrawView extends View {
         }
         frames.add(curFrame + 1, nf);
         curFrame++;
+        modified = true;
         clearUndo();
         selectCurrent();
         invalidate();
@@ -200,6 +214,7 @@ public class DrawView extends View {
         ArrayList<Bitmap> removed = frames.remove(curFrame);
         for (Bitmap b : removed) b.recycle();
         curFrame = Math.min(curFrame, frames.size() - 1);
+        modified = true;
         clearUndo();
         selectCurrent();
         invalidate();
@@ -207,10 +222,23 @@ public class DrawView extends View {
         return true;
     }
 
-    // ===== проект: загрузка и сохранение =====
+    public void moveFrame(int dir) {
+        int to = curFrame + dir;
+        if (to < 0 || to >= frames.size()) return;
+        Collections.swap(frames, curFrame, to);
+        curFrame = to;
+        modified = true;
+        clearUndo();
+        selectCurrent();
+        invalidate();
+        fire();
+    }
+
+    // ===== проект =====
     public void initProject(int fc, int lc, String vis) {
         stopPlay();
         clearUndo();
+        pending = null;
         for (ArrayList<Bitmap> fr : frames) for (Bitmap b : fr) b.recycle();
         frames.clear();
         layerVis.clear();
@@ -231,6 +259,28 @@ public class DrawView extends View {
         fire();
     }
 
+    /** Стандартный прицел: красный плюс с пустым центром. */
+    public void resetToDefault() {
+        initProject(1, 1, "1");
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xFFFF0000);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(14f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        float c = N / 2f, gap = 44f, arm = 128f;
+        bc.drawLine(c - gap - arm, c, c - gap, c, p);
+        bc.drawLine(c + gap, c, c + gap + arm, c, p);
+        bc.drawLine(c, c - gap - arm, c, c - gap, p);
+        bc.drawLine(c, c + gap, c, c + gap + arm, p);
+        modified = true;
+        invalidate();
+    }
+
+    public void resetToBlank() {
+        initProject(1, 1, "1");
+        modified = true;
+    }
+
     public void setLayerBitmap(int f, int l, Bitmap src) {
         if (f >= frames.size() || l >= layerVis.size()) return;
         new Canvas(frames.get(f).get(l)).drawBitmap(src, null, new RectF(0, 0, N, N), smoothPaint);
@@ -249,6 +299,14 @@ public class DrawView extends View {
         return out;
     }
 
+    public void drawFrameTo(Canvas c, int f, RectF d, Paint p) {
+        if (f < 0 || f >= frames.size()) return;
+        ArrayList<Bitmap> ls = frames.get(f);
+        for (int l = 0; l < ls.size(); l++) {
+            if (layerVis.get(l)) c.drawBitmap(ls.get(l), null, d, p);
+        }
+    }
+
     public String visString() {
         StringBuilder sb = new StringBuilder();
         for (Boolean v : layerVis) sb.append(v ? '1' : '0');
@@ -258,6 +316,7 @@ public class DrawView extends View {
     // ===== отмена =====
     private void pushUndo() {
         Bitmap copy = frames.get(curFrame).get(curLayer).copy(Bitmap.Config.ARGB_8888, false);
+        modified = true;
         if (copy == null) return;
         UndoStep s = new UndoStep();
         s.f = curFrame;
@@ -284,6 +343,7 @@ public class DrawView extends View {
         bc.drawColor(0, PorterDuff.Mode.CLEAR);
         bc.drawBitmap(s.b, 0, 0, null);
         s.b.recycle();
+        modified = true;
         invalidate();
         fire();
     }
@@ -335,6 +395,7 @@ public class DrawView extends View {
         if (layerVis.size() < MAX_LAYERS) addLayer(); else pushUndo();
         bc.drawBitmap(pending, null, pendRect(1f), smoothPaint);
         pending = null;
+        modified = true;
         invalidate();
         fire();
     }
@@ -414,12 +475,13 @@ public class DrawView extends View {
     @Override
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
+        boolean clean = playing || previewMode;
         c.drawRect(0, 0, w, h, bg);
         dst.set(0, 0, w, h);
         viewPaint.setFilterBitmap(gridN == 0);
 
         // призрак предыдущего кадра
-        if (!playing && onion && curFrame > 0) {
+        if (!clean && onion && curFrame > 0) {
             onionPaint.setAlpha(70);
             ArrayList<Bitmap> prev = frames.get(curFrame - 1);
             for (int l = 0; l < prev.size(); l++) {
@@ -432,7 +494,7 @@ public class DrawView extends View {
         for (int l = 0; l < ls.size(); l++) {
             if (layerVis.get(l)) c.drawBitmap(ls.get(l), null, dst, viewPaint);
         }
-        if (playing) return;
+        if (clean) return;
 
         if (pending != null) {
             smoothPaint.setAlpha(200);
@@ -460,7 +522,7 @@ public class DrawView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (locked || playing) return false;
+        if (playing || previewMode) return false;
         float x = e.getX() * N / getWidth();
         float y = e.getY() * N / getHeight();
         int act = e.getActionMasked();

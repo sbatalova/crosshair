@@ -33,6 +33,18 @@ public class ColorWheelView extends View {
         return Color.HSVToColor(new float[]{hue, sat, val});
     }
 
+    /** Устанавливает цвет без вызова слушателя. */
+    public void setColor(int col) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(col, hsv);
+        hue = hsv[0];
+        sat = hsv[1];
+        val = hsv[2];
+        invalidate();
+    }
+
+    public float getBrightness() { return val; }
+
     public void setBrightness(float v) {
         val = v;
         invalidate();

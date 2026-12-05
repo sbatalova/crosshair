@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.View;
@@ -18,10 +17,9 @@ public class CrosshairView extends View {
     private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final RectF dst = new RectF();
     private final float density;
-    private int color = Color.RED, alpha = 255, thick = 3, arm = 20, gap = 6, offX = 0, offY = 0;
-
-    private boolean useCustom = false, crisp = false;
-    private int imgSize = 150, fps = 8, frameIdx = 0;
+    private int alpha = 255, offX = 0, offY = 0;
+    private boolean crisp = false;
+    private int imgSize = 100, fps = 8, frameIdx = 0;
     private long customVer = -1;
     private final ArrayList<Bitmap> frames = new ArrayList<>();
     private boolean animating = false;
@@ -43,28 +41,23 @@ public class CrosshairView extends View {
         super(c);
         density = c.getResources().getDisplayMetrics().density;
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.BUTT);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setColor(0xFFFF0000);
     }
 
     public void load(SharedPreferences p) {
-        color = p.getInt("color", Color.RED);
         alpha = p.getInt("alpha", 255);
-        thick = p.getInt("thick", 3);
-        arm = p.getInt("arm", 20);
-        gap = p.getInt("gap", 6);
         offX = p.getInt("offx", 0);
         offY = p.getInt("offy", 0);
-        imgSize = p.getInt("imgsize", 150);
+        imgSize = p.getInt("imgsize", 100);
         fps = Math.max(1, p.getInt("fps", 8));
         crisp = p.getBoolean("crisp", false);
-        useCustom = p.getBoolean("custom", false);
 
-        if (useCustom) {
-            long ver = p.getLong("imgver", 0);
-            if (frames.isEmpty() || ver != customVer) {
-                loadFrames(p.getInt("framecount", 0));
-                customVer = ver;
-            }
+        long ver = p.getLong("imgver", 0);
+        int count = p.getInt("framecount", 0);
+        if (ver != customVer || (frames.isEmpty() && count > 0)) {
+            loadFrames(count);
+            customVer = ver;
         }
         updateAnim();
         invalidate();
@@ -84,7 +77,7 @@ public class CrosshairView extends View {
     }
 
     private void updateAnim() {
-        boolean need = useCustom && frames.size() > 1 && isAttachedToWindow();
+        boolean need = frames.size() > 1 && isAttachedToWindow();
         if (need && !animating) {
             animating = true;
             postDelayed(tick, 1000L / Math.max(1, fps));
@@ -111,11 +104,11 @@ public class CrosshairView extends View {
     protected void onDraw(Canvas c) {
         float cx = getWidth() / 2f + offX * density;
         float cy = getHeight() / 2f + offY * density;
+        float s = imgSize * density;
 
-        // Свой рисунок (или анимация): центр картинки = центр прицела
-        if (useCustom && !frames.isEmpty()) {
+        if (!frames.isEmpty()) {
             Bitmap fb = frames.get(frameIdx % frames.size());
-            float half = imgSize * density / 2f;
+            float half = s / 2f;
             dst.set(cx - half, cy - half, cx + half, cy + half);
             bmpPaint.setAlpha(alpha);
             bmpPaint.setFilterBitmap(!crisp);
@@ -123,15 +116,13 @@ public class CrosshairView extends View {
             return;
         }
 
-        // Обычный прицел
-        float g = gap * density;
-        float a = arm * density;
-        paint.setColor(color);
+        // Запасной вариант, пока рисунок не сохранён: обычный плюс с пустым центром
+        float g = s * 0.086f, a = s * 0.25f;
         paint.setAlpha(alpha);
-        paint.setStrokeWidth(thick * density);
-        c.drawLine(cx - g - a, cy, cx - g, cy, paint); // лево
-        c.drawLine(cx + g, cy, cx + g + a, cy, paint); // право
-        c.drawLine(cx, cy - g - a, cx, cy - g, paint); // верх
-        c.drawLine(cx, cy + g, cx, cy + g + a, paint); // низ
+        paint.setStrokeWidth(s * 0.027f);
+        c.drawLine(cx - g - a, cy, cx - g, cy, paint);
+        c.drawLine(cx + g, cy, cx + g + a, cy, paint);
+        c.drawLine(cx, cy - g - a, cx, cy - g, paint);
+        c.drawLine(cx, cy + g, cx, cy + g + a, paint);
     }
 }
